@@ -64,6 +64,75 @@ function rateLimit(req){
   if(now-v.started>60000){v.started=now;v.count=0}
   v.count++;attempts.set(ip,v);return v.count>10
 }
+
+/**
+ * A model probe uses an explicitly approved HTTPS origin and a server-only key.
+ * It does not connect to Freebuff's private hosted backend.
+ * ADMIN_PROVIDER_ALLOWED_ORIGINS is a comma-separated list of allowed origins.
+ * ADMIN_PROVIDER_KEYS_JSON maps those exact origins to credentials in server env.
+ */
+async function probeProvider(db, provider, user) {
+  if (!provider.enabled) return {status: 409, body:{error:'Provider is disabled'}}
+  let base
+  try {base=new URL(provider.base_url)} catch {return {status:400,body:{error:'Invalid provider URL'}}}
+  if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash) return {status:400,body:{error:'Only credential-free HTTPS URLs are supported'}}
+  const allowed=new Set((env.ADMIN_PROVIDER_ALLOWED_ORIGINS||'').split(',').map(x=>x.trim()).filter(Boolean))
+  if(!allowed.has(base.origin)) return {status:503,body:{error:'Provider origin not configured. Add '+base.origin+' to ADMIN_PROVIDER_ALLOWED_ORIGINS on the server.'}}
+  let keys
+  try {keys=JSON.parse(env.ADMIN_PROVIDER_KEYS_JSON||'{}');if(!keys||Array.isArray(keys)||typeof keys!=='object') throw Error('Invalid keys')} 
+  catch {return {status:503,body:{error:'ADMIN_PROVIDER_KEYS_JSON must be a JSON object keyed by approved HTTPS origin'}}}
+  const key=keys[base.origin]
+  if(key!==undefined && (typeof key!=='string'||!key.trim())) return {status:503,body:{error:'Invalid provider credential configuration'}}
+  const url=provider.base_url.replace(/\/+$/,'')+'/chat/completions'
+  const controller=new AbortController()
+  const timeout=setTimeout(()=>controller.abort(),12000)
+  try{
+    const response=await fetch(url,{
+      method:'POST',
+      headers:{'content-type':'application/json','accept':'application/json',...(key?{'authorization':'Bearer '+key}:{})},
+      body:JSON.stringify({model:provider.model,messages:[{role:'user',content:'Reply OK'}],max_tokens:16,stream:false}),
+      redirect:'error',signal:controller.signal
+    })
+    let size=0,parts=[]
+    for await (const chunk of response.body||[]) {
+      size+=chunk.length
+      if(size>65536) return {status:502,body:{error:'Provider response exceeds safety limit'}}
+      parts.push(chunk)
+    }
+    let payload
+    try {payload=JSON.parse(Buffer.concat(parts).toString('utf8'))}
+    catch{return {status:502,body:{error:'Provider did not return JSON',upstreamStatus:response.status}}}
+    if(!response.ok){
+      const upstreamError=typeof payload?.error?.message==='string'?payload.error.message.slice(0,240):'Upstream rejected the request'
+      audit(db,user.id,'provider.test.failed',provider.id)
+      return {status:502,body:{error:upstreamError,upstreamStatus:response.status}}
+    }
+    if(!Array.isArray(payload?.choices)||!payload.choices.length){
+      return {status:502,body:{error:'Provider returned JSON without chat choices',upstreamStatus:response.status}}
+    }
+    const usage=payload?.usage
+    let reported=null
+    if(usage && validCount(usage.prompt_tokens) && validCount(usage.completion_tokens)){
+      const cached=usage.prompt_tokens_details?.cached_tokens??0
+      if(validCount(cached)&&cached<=usage.prompt_tokens){
+        db.prepare('INSERT INTO usage_events VALUES(?,?,?,?,?,?,?,?)').run(
+          randomUUID(),'admin-connection-test',provider.name,provider.model,
+          usage.prompt_tokens,usage.completion_tokens,cached,Date.now()
+        )
+        reported={inputTokens:usage.prompt_tokens,outputTokens:usage.completion_tokens,cachedInputTokens:cached}
+      }
+    }
+    audit(db,user.id,'provider.test.success',provider.id)
+    return {status:200,body:{connected:true,provider:provider.name,model:provider.model,
+      message:typeof payload.choices[0]?.message?.content==='string'?payload.choices[0].message.content.slice(0,240):'Response received',
+      usage:reported}}
+  }catch(e){
+    audit(db,user.id,'provider.test.failed',provider.id)
+    const msg=e?.name==='AbortError'?'Provider timed out after 12 seconds':'Unable to reach provider (DNS, TLS or network error)'
+    return {status:502,body:{error:msg}}
+  }finally{clearTimeout(timeout)}
+}
+
 export function startServer(){
   const db=database()
   const server=http.createServer(async(req,res)=>{
@@ -136,6 +205,14 @@ export function startServer(){
         const id=randomUUID()
         db.prepare('INSERT INTO providers VALUES(?,?,?,?,?,?)').run(id,x.name.trim(),x.baseUrl.trim(),x.model.trim(),1,Date.now())
         audit(db,user.id,'provider.create',id);reply(res,201,{id,name:x.name,model:x.model,baseUrl:x.baseUrl,enabled:1});return
+      }
+
+      const probeMatch=pathname.match(/^\/api\/providers\/([0-9a-f-]{36})\/test$/)
+      if(method==='POST'&&probeMatch){
+        const provider=db.prepare('SELECT * FROM providers WHERE id=?').get(probeMatch[1])
+        if(!provider){error(res,404,'Provider not found');return}
+        const result=await probeProvider(db,provider,user)
+        reply(res,result.status,result.body);return
       }
       const providerPath=pathname.match(/^\/api\/providers\/([0-9a-f-]{36})$/)
       if(method==='PATCH'&&providerPath){
