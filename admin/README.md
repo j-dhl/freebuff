@@ -20,6 +20,32 @@ Visit http://127.0.0.1:4173. The first launch creates the admin account. Later l
 
 For remote deployments, put the application behind an HTTPS reverse proxy and access controls, set ADMIN_HOST=0.0.0.0, ADMIN_COOKIE_SECURE=1, ADMIN_ORIGIN=https://your-admin-domain.example and ADMIN_DB_PATH to a persistent private volume. Do not deploy this first version openly without backups, monitoring, session administration and distributed rate limiting.
 
+## Connection troubleshooting
+
+**GitHub is source hosting, not application hosting.** Opening the repository or a GitHub Pages link does not start the Node.js API. Run `node server.mjs` on the computer where you intend to use the dashboard and visit `http://127.0.0.1:4173`. For access from another computer, deploy behind HTTPS and set an appropriate host, origin, secure-cookie policy and firewall. Never publish the development server directly to the internet.
+
+- If the browser reports *connection refused*, the server process is not running, did not start, or the wrong host/port was used. Check that Node 22.13+ is installed and the mandatory `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_INGEST_KEY` variables are set.
+- If the dashboard says *Sign-in required*, that means the admin API is responding; sign in with your configured credentials.
+- If *Test model* says the origin is not configured, approve the origin via `ADMIN_PROVIDER_ALLOWED_ORIGINS` and restart the service.
+- If *Test model* reports 401/403 upstream, supply the correct server-only key for the endpoint and verify its model ID.
+- A Cherry Studio desktop application is not automatically an HTTP API; use an actual OpenAI-compatible endpoint or a gateway configured to expose one.
+
+## Live model connection probe
+
+The Providers tab includes **Test model**. It makes a real model request and may consume billable tokens. Connection tests are available to administrators only. The provider URL must be HTTPS, its exact origin must be explicitly allowlisted, and the API key (if required) lives in a server environment variable, never in SQLite or frontend code.
+
+Example (use your real provider URL, key and model):
+
+~~~sh
+export ADMIN_PROVIDER_ALLOWED_ORIGINS='https://gateway.example.com'
+export ADMIN_PROVIDER_KEYS_JSON='{"https://gateway.example.com":"replace-with-your-provider-key"}'
+node server.mjs
+~~~
+
+Add `https://gateway.example.com/v1` as a provider in the dashboard. The server will POST a short non-streaming prompt to `https://gateway.example.com/v1/chat/completions`. It rejects redirects, times out after 12 seconds, limits upstream responses to 64 KiB, and never sends the key to an origin not explicitly allowed. If the provider reports usage, the test records its input, output and cached input tokens under app `admin-connection-test`; otherwise usage is unreported instead of guessed. For multiple endpoints, supply a JSON object with one key per exact HTTPS origin. If no token is required for an approved endpoint, omit it from the JSON map.
+
+This probe tests **provider connectivity only**. It is not yet the Freebuff agent runtime, an inference proxy for all mini-apps, or a deployment of the private Freebuff web app.
+
 ## Features
 
 - Administrator and read-only viewer roles. Passwords use per-user salted scrypt hashes.
@@ -29,6 +55,7 @@ For remote deployments, put the application behind an HTTPS reverse proxy and ac
 - Ingest provider-reported input, output and cached input tokens attributed to an app, provider and model.
 - Deduplicate usage on eventId, which must identify an individual model request.
 - Dashboard with users, provider connections, usage summaries, and audit history.
+- Explicit HTTPS-allowlisted model connection probes with token reporting when available.
 
 ## Endpoints
 
@@ -42,6 +69,7 @@ For remote deployments, put the application behind an HTTPS reverse proxy and ac
 | PATCH | /api/providers/:id | Admin |
 | GET | /api/usage?days=30 | Viewer/admin |
 | POST | /api/usage/ingest | x-ingest-key |
+| POST | /api/providers/:id/test | Admin |
 | GET | /api/users | Admin |
 | POST | /api/users | Admin |
 | GET | /api/audit | Admin |
@@ -60,11 +88,11 @@ curl -X POST http://127.0.0.1:4173/api/usage/ingest \
 
 Use values actually reported by your chosen provider. Cached input tokens are a subset of input tokens, not extra input tokens. The admin service neither estimates tokens from chat length nor deducts them from ChatGPT message/weekly limits.
 
-**Cherry Studio note:** This version can label events as Cherry-compatible and register an OpenAI-compatible endpoint, but it does not contain a live Cherry Studio API integration or an inference proxy. Configure an actual provider or user-owned gateway and instrument that gateway to send usage events.
+**Cherry Studio note:** You can test a Cherry-compatible OpenAI API endpoint or custom gateway using the provider probe. This is not an automatic connection to Cherry Studio's desktop application, nor is it a general inference proxy. Instrument each trusted mini-app gateway to report its own real usage events.
 
 ## Security limitations
 
-This first version needs further hardening before public production deployment: secret rotation, account recovery, disable/delete operations for users, session revocation dashboard, strict provider endpoint URL validation if endpoints become executable, backup/restore, robust proxy trust settings, distributed rate limiting and a centralized secrets manager. Provider configuration stores only metadata, never API keys.
+This first version needs further hardening before public production deployment: secret rotation, account recovery, disable/delete operations for users, session revocation dashboard, further outbound-connection isolation, backup/restore, robust proxy trust settings, distributed rate limiting and a centralized secrets manager. Provider configuration stores only metadata, never API keys.
 
 ## Fidelity and upstream
 
