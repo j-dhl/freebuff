@@ -1,0 +1,75 @@
+{
+  "name": "freebuff-admin-desktop",
+  "productName": "Freebuff Admin",
+  "version": "0.1.0",
+  "description": "A local desktop administrator for the public Freebuff agent",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "author": "j-dhl",
+  "license": "Apache-2.0",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.mjs",
+    "dist:mac": "electron-builder --mac dmg zip --x64 --arm64 --publish never",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:linux": "electron-builder --linux AppImage --x64 --publish never",
+    "pack": "electron-builder --dir --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "dev.jdhl.freebuff.admin",
+    "productName": "Freebuff Admin",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.mjs",
+      "support.mjs",
+      "preload.cjs",
+      "setup.html",
+      "setup.js",
+      "setup.css",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../admin",
+        "to": "admin",
+        "filter": [
+          "server.mjs",
+          "public/**"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": null,
+      "notarize": false
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Development"
+    },
+    "publish": null
+  }
+}
