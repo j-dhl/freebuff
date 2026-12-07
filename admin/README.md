@@ -20,6 +20,23 @@ Visit http://127.0.0.1:4173. The first launch creates the admin account. Later l
 
 For remote deployments, put the application behind an HTTPS reverse proxy and access controls, set ADMIN_HOST=0.0.0.0, ADMIN_COOKIE_SECURE=1, ADMIN_ORIGIN=https://your-admin-domain.example and ADMIN_DB_PATH to a persistent private volume. Do not deploy this first version openly without backups, monitoring, session administration and distributed rate limiting.
 
+## Start with Docker (local-only)
+
+Docker provides a repeatable local service without installing Node.js separately:
+
+~~~sh
+cd admin
+cp .env.example .env
+# Edit .env: replace ADMIN_EMAIL, ADMIN_PASSWORD and ADMIN_INGEST_KEY
+# with your own values. Keep .env private.
+docker compose --env-file .env up --build -d
+node check-connection.mjs  # optional if Node.js is installed
+~~~
+
+Open **http://127.0.0.1:4173** on the computer running Docker. The Docker Compose port mapping intentionally binds to localhost, not the public internet. To inspect errors use `docker compose logs admin`; to shut down use `docker compose down` (the named database volume persists). Running the health checker without Node.js is optional: `curl http://127.0.0.1:4173/api/health` should return `{"status":"ok"}`.
+
+**No public domain is deployed by this code change.** To access from another device you must deploy the service to a host with a secured HTTPS reverse proxy, persistent storage and firewall controls. GitHub Pages cannot run this Node.js API.
+
 ## Connection troubleshooting
 
 **GitHub is source hosting, not application hosting.** Opening the repository or a GitHub Pages link does not start the Node.js API. Run `node server.mjs` on the computer where you intend to use the dashboard and visit `http://127.0.0.1:4173`. For access from another computer, deploy behind HTTPS and set an appropriate host, origin, secure-cookie policy and firewall. Never publish the development server directly to the internet.
