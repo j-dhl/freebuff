@@ -1,11 +1,13 @@
 const $=s=>document.querySelector(s)
 const routes=['overview','providers','usage','users','audit']
 let session=null
+let lastProbe=null
 const format=x=>Number(x||0).toLocaleString()
 function notice(text){$('#notice').textContent=text||''}
 async function request(path,opts={}){
   const response=await fetch(path,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(opts.headers||{})},...opts})
-  const data=await response.json()
+  let data
+  try{data=await response.json()}catch{throw Error('Admin API is unavailable. This app must run with node server.mjs; GitHub alone does not host it.')}
   if(!response.ok)throw Error(data.error||'Request failed')
   return data
 }
@@ -39,6 +41,11 @@ function route(){
 async function refresh(){
   if(!session)return
   const [usage,providers]=await Promise.all([request('/api/usage'),request('/api/providers')])
+  $('#providerConnection').textContent=lastProbe||(
+    providers.providers.length
+      ? providers.providers.length+' provider(s) configured. Use Providers → Test model to verify live access.'
+      : 'No providers configured yet. Add a provider in the Providers tab.'
+  )
   const rows=usage.rows
   $('#statRequests').textContent=format(rows.reduce((s,x)=>s+x.requests,0))
   $('#statInput').textContent=format(rows.reduce((s,x)=>s+x.inputTokens,0))
@@ -60,7 +67,32 @@ async function refresh(){
         try{await request('/api/providers/'+x.id,{method:'PATCH',body:JSON.stringify({enabled:!x.enabled})});await refresh()}
         catch(e){notice(e.message);b.disabled=false}
       })
-      return b
+      const check=document.createElement('button')
+      check.className='subtle'
+      check.textContent='Test model'
+      check.title='Sends a live model request; may consume tokens'
+      check.disabled=!x.enabled
+      check.addEventListener('click',async()=>{
+        check.disabled=true
+        notice('Testing '+x.name+' with a real model request...')
+        try{
+          const result=await request('/api/providers/'+x.id+'/test',{method:'POST',body:'{}'})
+          lastProbe='Connected to '+result.provider+' ('+result.model+').'+
+            (result.usage?' Token usage: '+format(result.usage.inputTokens)+' input, '+format(result.usage.outputTokens)+' output.':' Provider did not report token usage.')
+          $('#providerConnection').textContent=lastProbe
+          notice('Model connection succeeded: '+result.message)
+          await refresh()
+        }catch(err){
+          lastProbe='Provider connection failed: '+err.message
+          $('#providerConnection').textContent=lastProbe
+          notice(lastProbe)
+        }finally{check.disabled=!x.enabled}
+      })
+      const controls=document.createElement('div')
+      controls.style.display='flex'
+      controls.style.gap='6px'
+      controls.append(b,check)
+      return controls
     }}
   ],providers.providers)
   if(session.role==='admin'){
@@ -75,7 +107,7 @@ async function loggedIn(user){
   $('#appView').hidden=false
   $('#logout').hidden=false
   $('#identity').textContent=user.email+' · '+user.role
-  $('#status').textContent='Connected'
+  $('#status').textContent='Admin API online'
   document.querySelectorAll('[data-admin]').forEach(el=>el.hidden=user.role!=='admin')
   route()
   await refresh()
