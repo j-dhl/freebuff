@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; form-action 'none'; frame-ancestors 'none'">
+<title>Welcome to Freebuff Admin</title>
+<link rel="stylesheet" href="setup.css">
+<script src="setup.js" defer></script>
+</head>
+<body>
+<main class="shell">
+  <div class="header">
+    <div class="mark" aria-hidden="true">◈</div>
+    <div class="brand">FREEBUFF <span>ADMIN DESKTOP</span></div>
+  </div>
+  <div class="card">
+    <div class="eyebrow">FIRST LAUNCH · LOCAL SETUP</div>
+    <h1>Make your workspace yours.</h1>
+    <p class="intro">Create a local administrator account. Freebuff Admin starts its own private server automatically whenever you launch the app—no Docker, terminal or external hosting required.</p>
+    <form id="setupForm">
+      <label>Email address<input name="email" type="email" autocomplete="email" placeholder="you@example.com" required maxlength="254"></label>
+      <label>Administrator password<input name="password" type="password" autocomplete="new-password" placeholder="12 characters or more" minlength="12" required></label>
+      <label>Confirm password<input name="confirmation" type="password" autocomplete="new-password" minlength="12" required></label>
+      <button id="submit" type="submit">Create administrator & launch <span aria-hidden="true">→</span></button>
+      <p id="feedback" role="alert" aria-live="polite"></p>
+    </form>
+  </div>
+  <footer><span>● PRIVATE LOCAL DATA</span><span>ORIGINAL FREEBUFF RUNTIME PRESERVED</span></footer>
+</main>
+</body></html>
