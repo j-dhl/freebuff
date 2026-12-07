@@ -48,6 +48,14 @@ test('authentication, RBAC, providers, usage, idempotency and CSRF',async()=>{
     assert.equal(p.status,201)
     assert.equal((await request(base,'/api/providers/'+p.body.id,'PATCH',{enabled:false},auth)).status,200)
     assert.equal((await request(base,'/api/providers','GET',undefined,auth)).body.providers[0].enabled,0)
+    // Disabled providers never make outbound requests.
+    const disabledProbe=await request(base,'/api/providers/'+p.body.id+'/test','POST',{},auth)
+    assert.equal(disabledProbe.status,409)
+    const p2=await request(base,'/api/providers','POST',{name:'Unconfigured Gateway',baseUrl:'https://gateway.example.com/v1',model:'coder'},auth)
+    assert.equal(p2.status,201)
+    const blockedProbe=await request(base,'/api/providers/'+p2.body.id+'/test','POST',{},auth)
+    assert.equal(blockedProbe.status,503)
+    assert.match(blockedProbe.body.error,/ADMIN_PROVIDER_ALLOWED_ORIGINS/)
     const u={eventId:'request-1',app:'anzgo',provider:'cherry',model:'coder',inputTokens:100,outputTokens:25,cachedInputTokens:10}
     const key={'x-ingest-key':env.ADMIN_INGEST_KEY}
     assert.equal((await request(base,'/api/usage/ingest','POST',u,key)).status,201)
@@ -62,6 +70,7 @@ test('authentication, RBAC, providers, usage, idempotency and CSRF',async()=>{
     const viewer=await request(base,'/api/login','POST',{email:'viewer@example.com',password:'viewer-strong-password'})
     const viewAuth={Cookie:viewer.cookie}
     assert.equal((await request(base,'/api/audit','GET',undefined,viewAuth)).status,403)
+    assert.equal((await request(base,'/api/providers/'+p2.body.id+'/test','POST',{},viewAuth)).status,403)
     assert.equal((await request(base,'/api/usage','GET',undefined,viewAuth)).status,200)
     const badOrigin=await fetch(base+'/api/login',{method:'POST',headers:{Origin:'https://evil.invalid','Content-Type':'application/json'},body:'{}'})
     assert.equal(badOrigin.status,403)
