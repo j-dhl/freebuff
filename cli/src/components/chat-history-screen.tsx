@@ -50,6 +50,10 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
   // Two-phase loading: load initial chats immediately, then more in background
   const [chats, setChats] = useState(() => getAllChats(LAYOUT.INITIAL_CHATS))
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  // Deleting a chat removes its whole directory, so it takes two activations:
+  // the first arms this row, the second deletes. Keyed by chat id, so a list
+  // that reorders or filters between the two can never delete a different chat.
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
 
   // Load more chats in the background after initial render
   useEffect(() => {
@@ -60,7 +64,13 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
     return () => clearTimeout(timer)
   }, [])
 
-  const handleDeleteChat = useCallback((chatId: string) => {
+  const clearPendingDelete = useCallback(() => {
+    setPendingDeleteId(null)
+    setStatusMessage(null)
+  }, [])
+
+  const deleteChat = useCallback((chatId: string) => {
+    setPendingDeleteId(null)
     const deleted = deleteChatSession(chatId)
     if (deleted) {
       setChats((prev) => prev.filter((chat) => chat.chatId !== chatId))
@@ -70,6 +80,20 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
 
     setStatusMessage('Could not delete chat')
   }, [])
+
+  const armOrDeleteChat = useCallback(
+    (chatId: string) => {
+      if (pendingDeleteId === chatId) {
+        deleteChat(chatId)
+        return
+      }
+      setPendingDeleteId(chatId)
+      setStatusMessage(
+        'Delete this chat? Enter or [×] again to confirm · Esc cancels',
+      )
+    },
+    [pendingDeleteId, deleteChat],
+  )
 
   // Calculate available width for the prompt text (last column, variable width)
   // Format: "[time]   [msgs]   [prompt...] [×]"
@@ -111,8 +135,14 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
           chat.unreadable ? '—' : `${chat.messageCount} msgs`,
           LAYOUT.MSGS_COL_WIDTH,
         )
+        const isPendingDelete = chat.chatId === pendingDeleteId
         const prompt = padRight(
-          truncateText(chat.title ?? chat.lastPrompt, maxPromptWidth),
+          truncateText(
+            isPendingDelete
+              ? `Delete? ${chat.title ?? chat.lastPrompt}`
+              : (chat.title ?? chat.lastPrompt),
+            maxPromptWidth,
+          ),
           maxPromptWidth,
         )
 
@@ -122,6 +152,7 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
           // The full prompt is kept in secondary for search filtering
           label: `${time}${' '.repeat(LAYOUT.GAP_WIDTH)}${msgs}${' '.repeat(LAYOUT.GAP_WIDTH)}${prompt}`,
           icon: undefined,
+          accent: isPendingDelete,
           // The title and the original prompt, for search
           secondary: chat.title
             ? `${chat.title}\n${chat.lastPrompt}`
@@ -129,7 +160,7 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
           hideSecondary: true, // Don't display secondary, only use for filtering
         }
       }),
-    [chats, maxPromptWidth],
+    [chats, maxPromptWidth, pendingDeleteId],
   )
 
   // Custom filter function that searches the original prompt (stored in secondary)
@@ -144,7 +175,6 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
     searchQuery,
     setSearchQuery,
     focusedIndex,
-    setFocusedIndex,
     filteredItems,
     handleFocusChange,
   } = useSearchableList({
@@ -154,6 +184,17 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
 
   const isCompactMode = terminalHeight < LAYOUT.COMPACT_MODE_THRESHOLD
   const isNarrowWidth = terminalWidth < LAYOUT.NARROW_WIDTH_THRESHOLD
+
+  // Changing the filter moves the armed row, so it disarms: the chat Enter
+  // would confirm must stay the chat the user is looking at.
+  const changeSearchQuery = useCallback(
+    (query: string) => {
+      setSearchQuery(query)
+      setPendingDeleteId(null)
+      setStatusMessage(null)
+    },
+    [setSearchQuery],
+  )
 
   // No need to calculate listHeight - let flexbox handle it naturally
 
@@ -166,6 +207,7 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
   // Handle chat selection
   const selectChat = useCallback(
     (chatId: string) => {
+      setPendingDeleteId(null)
       if (unreadableChatIds.has(chatId)) {
         setStatusMessage("Chat file is corrupted and can't be opened")
         return
@@ -184,9 +226,23 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
 
   const handleChatDelete = useCallback(
     (item: SelectableListItem) => {
-      handleDeleteChat(item.id)
+      armOrDeleteChat(item.id)
     },
-    [handleDeleteChat],
+    [armOrDeleteChat],
+  )
+
+  // Moving the cursor off the armed row (keyboard or hover) disarms it.
+  const handleRowFocus = useCallback(
+    (index: number) => {
+      handleFocusChange(index)
+      if (
+        pendingDeleteId !== null &&
+        filteredItems[index]?.id !== pendingDeleteId
+      ) {
+        clearPendingDelete()
+      }
+    },
+    [handleFocusChange, filteredItems, pendingDeleteId, clearPendingDelete],
   )
 
   // Handle keyboard input
@@ -200,29 +256,48 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
       option?: boolean
     }) => {
       if (key.name === 'escape') {
+        if (pendingDeleteId !== null) {
+          clearPendingDelete()
+          return true
+        }
         if (searchQuery.length > 0) {
-          setSearchQuery('')
+          changeSearchQuery('')
         } else {
           onCancel()
         }
         return true
       }
       if (key.name === 'up') {
-        setFocusedIndex((prev) => Math.max(0, prev - 1))
+        handleRowFocus(Math.max(0, focusedIndex - 1))
         return true
       }
       if (key.name === 'down') {
         const maxIndex =
           Math.min(filteredItems.length, LAYOUT.MAX_RENDERED_CHATS) - 1
-        setFocusedIndex((prev) => Math.min(maxIndex, prev + 1))
+        handleRowFocus(Math.min(maxIndex, focusedIndex + 1))
+        return true
+      }
+      if (key.name === 'delete' && !key.ctrl && !key.meta && !key.option) {
+        const focused = filteredItems[focusedIndex]
+        if (focused) {
+          armOrDeleteChat(focused.id)
+        }
         return true
       }
       const isPlainRightArrow =
-        key.name === 'right' && !key.ctrl && !key.meta && !key.option && !key.shift
+        key.name === 'right' &&
+        !key.ctrl &&
+        !key.meta &&
+        !key.option &&
+        !key.shift
       if (isPlainEnterKey(key) || isPlainRightArrow) {
         const focused = filteredItems[focusedIndex]
         if (focused) {
-          selectChat(focused.id)
+          if (isPlainEnterKey(key) && pendingDeleteId === focused.id) {
+            deleteChat(focused.id)
+          } else {
+            selectChat(focused.id)
+          }
         }
         return true
       }
@@ -234,11 +309,15 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
     },
     [
       searchQuery,
-      setSearchQuery,
-      setFocusedIndex,
+      changeSearchQuery,
       filteredItems,
       focusedIndex,
+      handleRowFocus,
+      armOrDeleteChat,
+      pendingDeleteId,
+      deleteChat,
       selectChat,
+      clearPendingDelete,
       onCancel,
     ],
   )
@@ -298,7 +377,7 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
         >
           <MultilineInput
             value={searchQuery}
-            onChange={({ text }) => setSearchQuery(text)}
+            onChange={({ text }) => changeSearchQuery(text)}
             onSubmit={() => {}}
             onPaste={() => {}}
             onKeyIntercept={handleKeyIntercept}
@@ -329,7 +408,7 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
             onSelect={handleChatSelect}
             actionLabel="[×]"
             onAction={handleChatDelete}
-            onFocusChange={handleFocusChange}
+            onFocusChange={handleRowFocus}
             emptyMessage={
               chats.length === 0
                 ? 'No chat history yet'
@@ -368,7 +447,8 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
           {/* Help text */}
           <box style={{ flexGrow: 1, flexShrink: 1 }}>
             <text style={{ fg: theme.muted }}>
-              ↑↓ navigate · → / Enter open chat · Click [×] to remove · Esc cancel
+              ↑↓ navigate · → / Enter open chat · Del or click [×] to delete ·
+              Esc cancel
             </text>
             {statusMessage && (
               <text style={{ fg: theme.muted }}>
