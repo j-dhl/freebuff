@@ -1,4 +1,3 @@
-import { isRetryableStatusCode, getErrorStatusCode } from '@codebuff/sdk'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
@@ -17,6 +16,7 @@ import { useChatHistoryStore } from './state/chat-history-store'
 import { stopActiveRun } from './utils/active-run'
 import { useChatStore } from './state/chat-store'
 import type { TopBannerType } from './types/store'
+import { deriveAuthFailureState } from './utils/auth-failure-state'
 import { useByokSelectionStore } from './utils/byok'
 import { findGitRoot } from './utils/git'
 
@@ -26,7 +26,6 @@ import type { FileTreeNode } from '@codebuff/common/util/file'
 
 interface AppProps {
   requireAuth: boolean | null
-  hasInvalidCredentials: boolean
   fileTree: FileTreeNode[]
   continueChat: boolean
   continueChatId?: string
@@ -36,7 +35,6 @@ interface AppProps {
 
 export const App = ({
   requireAuth,
-  hasInvalidCredentials,
   fileTree,
   continueChat,
   continueChatId,
@@ -185,22 +183,9 @@ export const App = ({
   const effectiveContinueChatId = resumeChatId ?? continueChatId
 
   // Derive auth reachability + retrying state from authQuery error
-  const authError = authQuery.error
-  const authErrorStatusCode = authError
-    ? getErrorStatusCode(authError)
-    : undefined
-
-  let authStatus: AuthStatus = 'ok'
-  if (authQuery.isError && authErrorStatusCode !== undefined) {
-    if (isRetryableStatusCode(authErrorStatusCode)) {
-      // Retryable errors (408 timeout, 429 rate limit, 5xx server errors)
-      authStatus = 'retrying'
-    } else if (authErrorStatusCode >= 500) {
-      // Non-retryable server errors (unlikely but possible future codes)
-      authStatus = 'unreachable'
-    }
-    // 4xx client errors (401, 403, etc.) keep 'ok' - network is fine, just auth failed
-  }
+  const { authStatus, hasInvalidCredentials } = deriveAuthFailureState(
+    authQuery.isError ? authQuery.error : undefined,
+  )
 
   // Render project picker FIRST when at home directory or outside a project.
   // This deliberately precedes the login/auth and free-session gates so the

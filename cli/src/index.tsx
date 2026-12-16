@@ -500,8 +500,6 @@ async function main(): Promise<void> {
 
   const AppWithAsyncAuth = () => {
     const [requireAuth, setRequireAuth] = React.useState<boolean | null>(null)
-    const [hasInvalidCredentials, setHasInvalidCredentials] =
-      React.useState(false)
     const [fileTree, setFileTree] = React.useState<FileTreeNode[]>([])
     const [currentProjectRoot, setCurrentProjectRoot] =
       React.useState(projectRoot)
@@ -511,14 +509,10 @@ async function main(): Promise<void> {
     React.useEffect(() => {
       const apiKey = getAuthTokenDetails().token ?? ''
 
-      if (!apiKey) {
-        setRequireAuth(true)
-        setHasInvalidCredentials(false)
-        return
-      }
-
-      setHasInvalidCredentials(true)
-      setRequireAuth(false)
+      // Whether the stored key is *valid* is decided by the auth query, not by
+      // the key's mere presence (app.tsx derives it from a 401/403): a network
+      // failure with a key on disk is not an invalid key.
+      setRequireAuth(!apiKey)
     }, [])
 
     const loadFileTree = React.useCallback(async (root: string) => {
@@ -573,7 +567,6 @@ async function main(): Promise<void> {
     return (
       <App
         requireAuth={requireAuth}
-        hasInvalidCredentials={hasInvalidCredentials}
         fileTree={fileTree}
         continueChat={continueChat}
         continueChatId={continueId ?? undefined}

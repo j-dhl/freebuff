@@ -1,6 +1,7 @@
 import { AnalyticsEvent } from '@codebuff/common/constants/analytics-events'
 import { CLI_AUTH_CODE_LIFETIME_MS } from '@codebuff/common/constants/auth'
 
+import { LoginUrlError } from './login-url-error'
 import { createCodebuffApiClient } from '../utils/codebuff-api'
 
 import type {
@@ -70,7 +71,27 @@ export async function generateLoginUrl(
       baseUrl,
     })
 
-  const response = await apiClient.loginCode({ fingerprintId })
+  let response: Awaited<ReturnType<CodebuffApiClient['loginCode']>>
+  try {
+    response = await apiClient.loginCode({ fingerprintId })
+  } catch (cause) {
+    // No status: the request never reached the server. The login screen must
+    // say so rather than blame the user's account or tell them to restart.
+    logger.error(
+      {
+        error: cause instanceof Error ? cause.message : String(cause),
+      },
+      '❌ Failed to request login URL',
+    )
+    trackEvent?.(AnalyticsEvent.LOGIN_FAILED, {
+      via,
+      reason: 'url_request',
+    })
+    throw new LoginUrlError('Failed to get login URL', {
+      kind: 'network',
+      cause,
+    })
+  }
 
   if (!response.ok) {
     logger.error(
@@ -85,7 +106,10 @@ export async function generateLoginUrl(
       reason: 'url_request',
       status: response.status,
     })
-    throw new Error('Failed to get login URL')
+    throw new LoginUrlError('Failed to get login URL', {
+      kind: 'http',
+      status: response.status,
+    })
   }
 
   if (!response.data) {
@@ -98,7 +122,10 @@ export async function generateLoginUrl(
       reason: 'url_empty',
       status: response.status,
     })
-    throw new Error('Failed to get login URL')
+    throw new LoginUrlError('Failed to get login URL', {
+      kind: 'http',
+      status: response.status,
+    })
   }
 
   const loginUrl = withCliLoginFlow(response.data.loginUrl, options.cliFlowId)

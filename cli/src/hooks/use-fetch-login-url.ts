@@ -4,6 +4,7 @@ import { safeOpen } from '../utils/open-url'
 
 import { LOGIN_WEBSITE_URL } from '../login/constants'
 import { generateLoginUrl } from '../login/login-flow'
+import { LoginUrlError, describeLoginUrlError } from '../login/login-url-error'
 import {
   loginLoopbackSupported,
   startLoginLoopback,
@@ -73,10 +74,11 @@ export function useFetchLoginUrl({
     },
     onError: (err) => {
       captureCliFunnel('login', 'failed', { reason: 'error' })
-      setError(err instanceof Error ? err.message : 'Failed to get login URL')
+      setError(describeLoginUrlError(err))
       logger.error(
         {
           error: err instanceof Error ? err.message : String(err),
+          status: err instanceof LoginUrlError ? err.status : undefined,
         },
         'Failed to get login URL',
       )

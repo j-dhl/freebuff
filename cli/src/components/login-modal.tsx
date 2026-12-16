@@ -345,9 +345,9 @@ export const LoginModal = ({
             {!isVerySmall && (
               <text style={{ wrapMode: 'word' }}>
                 <span fg={theme.secondary}>
-                  {isNarrow
+                  {hasOpenedBrowser
                     ? 'Please try again'
-                    : 'Please restart the CLI and try again'}
+                    : 'Press Enter to try again'}
                 </span>
               </text>
             )}
