@@ -1,0 +1,19 @@
+services:
+  admin:
+    build:
+      context: ..
+      dockerfile: admin/Dockerfile
+    environment:
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?Set ADMIN_EMAIL in admin/.env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in admin/.env}
+      ADMIN_INGEST_KEY: ${ADMIN_INGEST_KEY:?Set ADMIN_INGEST_KEY in admin/.env}
+      ADMIN_PROVIDER_ALLOWED_ORIGINS: ${ADMIN_PROVIDER_ALLOWED_ORIGINS-}
+      ADMIN_PROVIDER_KEYS_JSON: ${ADMIN_PROVIDER_KEYS_JSON-}
+    ports:
+      - "127.0.0.1:4173:4173"
+    volumes:
+      - admin_data:/data
+    restart: unless-stopped
+
+volumes:
+  admin_data:
