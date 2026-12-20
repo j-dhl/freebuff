@@ -1,5 +1,6 @@
 import { IS_DEV, IS_TEST, IS_CI } from '@codebuff/common/env'
 import { toJsonSafeLogData } from '@codebuff/common/util/log-data'
+import { isTelemetryDisabled } from '@codebuff/common/util/telemetry'
 
 import { getApiClient } from './codebuff-api'
 import { getCliEnv } from './env'
@@ -28,10 +29,13 @@ export function createClientLogFlusher(deps: {
   takeBatch: () => LogRecordInput[]
   hasPending: () => boolean
   sendBatch: (batch: LogRecordInput[]) => Promise<void>
+  enabled?: () => boolean
 }) {
   let activeFlush: Promise<void> | null = null
+  const isEnabled = deps.enabled ?? (() => true)
 
   const flush = (): Promise<void> => {
+    if (!isEnabled()) return Promise.resolve()
     if (activeFlush) return activeFlush
     const batch = deps.takeBatch()
     if (batch.length === 0) return Promise.resolve()
@@ -48,6 +52,7 @@ export function createClientLogFlusher(deps: {
   }
 
   const drain = async (): Promise<void> => {
+    if (!isEnabled()) return
     while (activeFlush || deps.hasPending()) {
       await (activeFlush ?? flush())
     }
@@ -57,9 +62,11 @@ export function createClientLogFlusher(deps: {
 }
 
 const clientLogFlusher = createClientLogFlusher({
+  enabled,
   takeBatch: () => buffer.splice(0, MAX_BATCH),
   hasPending: () => buffer.length > 0,
   sendBatch: async (batch) => {
+    if (!enabled()) return
     const client = getApiClient()
     // Ship whether or not we're logged in. With a token the server stamps the
     // authenticated user_id; without one it accepts the batch anonymously
@@ -79,10 +86,20 @@ const clientLogFlusher = createClientLogFlusher({
 })
 
 function enabled(): boolean {
-  const flag = getCliEnv().CODEBUFF_SHIP_LOGS
+  const env = getCliEnv()
+  if (isTelemetryDisabled(env.CODEBUFF_DISABLE_TELEMETRY)) return false
+  const flag = env.CODEBUFF_SHIP_LOGS
   if (flag === 'true') return true
   if (flag === 'false') return false
   return !IS_DEV && !IS_TEST && !IS_CI
+}
+
+function discardPendingLogs(): void {
+  buffer = []
+  if (timer) {
+    clearInterval(timer)
+    timer = null
+  }
 }
 
 function ensureTimer(): void {
@@ -126,7 +143,10 @@ export function toShippableRecord(record: LogRecordInput): LogRecordInput {
 
 /** Buffer one record for shipping. Cheap, synchronous, never throws. */
 export function enqueueClientLog(record: LogRecordInput): void {
-  if (!enabled()) return
+  if (!enabled()) {
+    discardPendingLogs()
+    return
+  }
   if (buffer.length >= MAX_BUFFER) {
     buffer.shift()
   }
@@ -140,10 +160,18 @@ export function enqueueClientLog(record: LogRecordInput): void {
 
 /** Flush one batch to /api/logs. Concurrent callers share the active request. */
 export function flushClientLogs(): Promise<void> {
+  if (!enabled()) {
+    discardPendingLogs()
+    return Promise.resolve()
+  }
   return clientLogFlusher.flush()
 }
 
 /** Wait for any active request, then flush every batch buffered before exit. */
 export async function drainClientLogs(): Promise<void> {
+  if (!enabled()) {
+    discardPendingLogs()
+    return
+  }
   await clientLogFlusher.drain()
 }

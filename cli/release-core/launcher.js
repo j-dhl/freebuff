@@ -388,7 +388,13 @@ function createLauncher(productConfig) {
     requestTimeout: CONFIG.requestTimeout,
   })
 
+  function isTelemetryDisabled() {
+    const value = process.env.CODEBUFF_DISABLE_TELEMETRY?.trim().toLowerCase()
+    return value === '1' || value === 'true'
+  }
+
   function getPostHogConfig() {
+    if (isTelemetryDisabled()) return null
     const apiKey =
       process.env.CODEBUFF_POSTHOG_API_KEY ||
       process.env.NEXT_PUBLIC_POSTHOG_API_KEY

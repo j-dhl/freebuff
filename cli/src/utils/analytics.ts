@@ -10,8 +10,10 @@ import {
 } from '@codebuff/common/env'
 import { shouldTrackAnalyticsEvent } from '@codebuff/common/util/analytics-sampling'
 import { shouldMirrorAnalyticsEvent } from '@codebuff/common/util/log-mirror'
+import { isTelemetryDisabled } from '@codebuff/common/util/telemetry'
 
 import { getOrCreatePersistentAnonymousId } from './anonymous-id'
+import { getCliEnv } from './env'
 import { enqueueClientLog as defaultEnqueueClientLog } from './log-shipper'
 
 import { AnalyticsEvent } from '@codebuff/common/constants/analytics-events'
@@ -44,6 +46,7 @@ type ResolvedAnalyticsDeps = {
   createClient: AnalyticsDeps['createClient']
   generateAnonymousId: NonNullable<AnalyticsDeps['generateAnonymousId']>
   enqueueClientLog: NonNullable<AnalyticsDeps['enqueueClientLog']>
+  disabled: boolean
 }
 
 /** Dependencies that can be injected for testing */
@@ -59,6 +62,7 @@ export interface AnalyticsDeps {
   ) => AnalyticsClientWithIdentify
   generateAnonymousId?: () => string
   enqueueClientLog?: (record: LogRecordInput) => void
+  disabled?: boolean
 }
 
 // Anonymous ID used before user identification (for PostHog alias)
@@ -79,6 +83,9 @@ function resolveDeps(): ResolvedAnalyticsDeps {
     generateAnonymousId:
       injectedDeps?.generateAnonymousId ?? getOrCreatePersistentAnonymousId,
     enqueueClientLog: injectedDeps?.enqueueClientLog ?? defaultEnqueueClientLog,
+    disabled:
+      injectedDeps?.disabled ??
+      isTelemetryDisabled(getCliEnv().CODEBUFF_DISABLE_TELEMETRY),
   }
 }
 
@@ -143,8 +150,14 @@ function logAnalyticsError(error: unknown, context: AnalyticsErrorContext) {
 }
 
 export function initAnalytics() {
-  const { env, isProd, createClient, generateAnonymousId } = resolveDeps()
+  const { env, isProd, createClient, generateAnonymousId, disabled } =
+    resolveDeps()
   client = undefined
+
+  if (disabled) {
+    initializationState = 'not_started'
+    return
+  }
 
   if (!env.NEXT_PUBLIC_POSTHOG_API_KEY || !env.NEXT_PUBLIC_POSTHOG_HOST_URL) {
     initializationState = 'failed'
@@ -177,6 +190,7 @@ export function initAnalytics() {
 }
 
 export async function flushAnalytics() {
+  if (resolveDeps().disabled) return
   if (!client) {
     return
   }
@@ -193,7 +207,9 @@ export function trackEvent(
   event: AnalyticsEvent,
   properties?: Record<string, any>,
 ): boolean {
-  const { isProd, generateAnonymousId, enqueueClientLog } = resolveDeps()
+  const { isProd, generateAnonymousId, enqueueClientLog, disabled } =
+    resolveDeps()
+  if (disabled) return false
   let distinctId = getDistinctId()
 
   if (!client) {
@@ -278,6 +294,7 @@ export function trackEvent(
 }
 
 export function identifyUser(userId: string, properties?: Record<string, any>) {
+  if (resolveDeps().disabled) return
   if (!client) {
     if (initializationState === 'failed') {
       currentUserId = userId
@@ -339,6 +356,7 @@ export function logError(
   userId?: string,
   properties?: Record<string, any>,
 ) {
+  if (resolveDeps().disabled) return
   if (!client) {
     return
   }

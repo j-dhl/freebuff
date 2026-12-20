@@ -16,7 +16,9 @@ import {
   HelperProcessCensus,
   startMachineProcessCensus,
 } from '@codebuff/common/util/helper-process-census'
+import { isTelemetryDisabled } from '@codebuff/common/util/telemetry'
 
+import { getCliEnv } from './env'
 import { reportCliProcessHealth } from './windows-terminal-health'
 
 import type {
@@ -62,6 +64,7 @@ export function listWindowsProcesses(): Promise<string> {
  * once, on an unref'd timer so it can never hold the CLI open.
  */
 export function startWindowsMachineProcessCensus(): void {
+  if (isTelemetryDisabled(getCliEnv().CODEBUFF_DISABLE_TELEMETRY)) return
   if (process.platform !== 'win32' || machineCensus) return
   machineCensus = startMachineProcessCensus({
     census: getHelperProcessCensus(),
