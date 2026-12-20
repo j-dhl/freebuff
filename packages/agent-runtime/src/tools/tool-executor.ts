@@ -699,10 +699,7 @@ export function parseRawCustomToolCall(params: {
   const { customToolDefs, rawToolCall, autoInsertEndStepParam = false } = params
   const toolName = rawToolCall.toolName
 
-  if (
-    !(customToolDefs && toolName in customToolDefs) &&
-    !toolName.includes(MCP_TOOL_SEPARATOR)
-  ) {
+  if (!customToolDefs || !Object.hasOwn(customToolDefs, toolName)) {
     return {
       toolName,
       toolCallId: rawToolCall.toolCallId,
@@ -711,6 +708,7 @@ export function parseRawCustomToolCall(params: {
     }
   }
 
+  const definition = customToolDefs[toolName]
   const parsedInput = parseStringifiedToolInput(rawToolCall.input, toolName)
 
   if (typeof parsedInput.input === 'string') {
@@ -729,10 +727,15 @@ export function parseRawCustomToolCall(params: {
   // Add the required codebuff_end_step parameter with the correct value for this tool if requested
   if (autoInsertEndStepParam) {
     processedParameters[endsAgentStepParam] =
-      customToolDefs?.[toolName]?.endsAgentStep
+      definition && Object.hasOwn(definition, 'endsAgentStep')
+        ? definition.endsAgentStep
+        : undefined
   }
 
-  const rawSchema = customToolDefs?.[toolName]?.inputSchema
+  const rawSchema =
+    definition && Object.hasOwn(definition, 'inputSchema')
+      ? definition.inputSchema
+      : undefined
   if (rawSchema) {
     repairCustomToolInput(processedParameters, rawSchema)
     const paramsSchema = ensureZodSchema(rawSchema)
@@ -789,18 +792,31 @@ export async function executeCustomToolCall(
     toolResultsToAddToMessageHistory,
     userInputId,
   } = params
+  const availableCustomToolDefinitions = Object.fromEntries(
+    Object.entries(fileContext.customToolDefinitions).filter(([toolName]) =>
+      agentTemplate.toolNames.includes(toolName),
+    ),
+  )
+  const existingToolNames = new Set(Object.keys(availableCustomToolDefinitions))
   const customToolDefs = await getMCPToolData({
     ...params,
     toolNames: agentTemplate.toolNames,
     mcpServers: agentTemplate.mcpServers,
-    writeTo: cloneDeepKeepingZod(fileContext.customToolDefinitions),
+    writeTo: cloneDeepKeepingZod(availableCustomToolDefinitions),
   })
   // A sanitized MCP name carries its real server/tool; otherwise the legacy
-  // `server__tool` split still applies.
+  // `server__tool` split applies to an advertised definition.
   const mcpTarget = (
     name: string,
   ): { server: string; tool: string } | undefined => {
-    const origin = customToolDefs[name]?.mcpOrigin
+    if (existingToolNames.has(name) || !Object.hasOwn(customToolDefs, name)) {
+      return undefined
+    }
+    const definition = customToolDefs[name]
+    const origin =
+      definition && Object.hasOwn(definition, 'mcpOrigin')
+        ? definition.mcpOrigin
+        : undefined
     if (origin) return origin
     if (!name.includes(MCP_TOOL_SEPARATOR)) return undefined
     const [server, ...rest] = name.split(MCP_TOOL_SEPARATOR)
@@ -816,13 +832,26 @@ export async function executeCustomToolCall(
     autoInsertEndStepParam,
   })
 
+  const target = toolCall.toolName ? mcpTarget(toolCall.toolName) : undefined
+  const mcpConfig =
+    target && Object.hasOwn(agentTemplate.mcpServers, target.server)
+      ? agentTemplate.mcpServers[target.server]
+      : undefined
+  const mcpToolAllowed =
+    target &&
+    mcpConfig &&
+    (agentTemplate.toolNames.includes(`${target.server}/${target.tool}`) ||
+      !agentTemplate.toolNames.some((name) =>
+        name.startsWith(`${target.server}/`),
+      ))
+
   // Filter out restricted tools - emit error instead of tool call/result
   // This prevents the CLI from showing tool calls that the agent doesn't have permission to use
   if (
     toolCall.toolName &&
-    !(agentTemplate.toolNames as string[]).includes(toolCall.toolName) &&
+    !agentTemplate.toolNames.includes(toolCall.toolName) &&
     !fromHandleSteps &&
-    !((mcpTarget(toolCall.toolName)?.server ?? '') in agentTemplate.mcpServers)
+    !mcpToolAllowed
   ) {
     // Emit an error event instead of tool call/result pair
     // The stream parser will convert this to a user message for proper API compliance
@@ -869,13 +898,12 @@ export async function executeCustomToolCall(
         return null
       }
 
-      const target = mcpTarget(toolCall.toolName)
       const clientToolResult = await requestToolCall({
         toolCallId: toolCall.toolCallId,
         userInputId,
         toolName: target ? target.tool : toolCall.toolName,
         input: toolCall.input,
-        mcpConfig: target ? agentTemplate.mcpServers[target.server] : undefined,
+        mcpConfig,
       })
       return clientToolResult.output satisfies ToolResultOutput[]
     })

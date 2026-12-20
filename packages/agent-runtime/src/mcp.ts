@@ -1,6 +1,7 @@
 import { createHash } from 'crypto'
 
 import { getErrorObject } from '@codebuff/common/util/error'
+import { setOwnProperty } from '@codebuff/common/util/object'
 
 import { MCP_TOOL_SEPARATOR } from './mcp-constants'
 
@@ -57,7 +58,8 @@ export async function getMCPToolData(
   // User-facing toolNames use '/' as separator (e.g., 'supabase/list_tables')
   // but internally we use MCP_TOOL_SEPARATOR ('__') for LLM API compatibility
   const USER_INPUT_SEPARATOR = '/'
-  const requestedToolsByMcp: Record<string, string[] | undefined> = {}
+  const requestedToolsByMcp: Record<string, string[] | undefined> =
+    Object.create(null)
   for (const t of toolNames) {
     if (!t.includes(USER_INPUT_SEPARATOR)) {
       continue
@@ -83,7 +85,7 @@ export async function getMCPToolData(
           for (const { name, description, inputSchema } of mcpData) {
             const raw = mcpName + MCP_TOOL_SEPARATOR + name
             let exposed = mcpExposedToolName(mcpName, name)
-            if (exposed !== raw && exposed in writeTo) {
+            if (Object.hasOwn(writeTo, exposed)) {
               // Two originals sanitized to the same name: keep both callable.
               const hash = createHash('sha256').update(raw).digest('hex')
               exposed = `${exposed.slice(0, 55)}_${hash.slice(0, 8)}`
@@ -93,14 +95,14 @@ export async function getMCPToolData(
             // state and must stay JSON-serializable; Zod instances are cyclic
             // and make any JSON.stringify over that state detonate. Consumers
             // convert at point of use (ensureZodSchema / toTokenCountInputSchema).
-            writeTo[exposed] = {
+            setOwnProperty(writeTo, exposed, {
               inputSchema: inputSchema as {},
               endsAgentStep: true,
               description,
               ...(exposed !== raw && {
                 mcpOrigin: { server: mcpName, tool: name },
               }),
-            }
+            })
           }
         } catch (error) {
           // A failed MCP server (e.g. a stdio server that can't be spawned)

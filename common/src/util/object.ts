@@ -126,3 +126,16 @@ export function assert(condition: boolean, message: string): asserts condition {
     throw new Error(`Assertion failed: ${message}`)
   }
 }
+
+export function setOwnProperty(
+  target: object,
+  key: PropertyKey,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  })
+}

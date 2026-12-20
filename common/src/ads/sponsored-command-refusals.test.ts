@@ -357,6 +357,22 @@ describe('container lifecycle commands are refused', () => {
     ])
   })
 
+  it('fails closed on dynamic command execution', () => {
+    expectRefused('unverifiable', [
+      `python -c 'import os; os.system("docker compose up")'`,
+      `node -e 'require("child_process").exec("docker compose up")'`,
+      'echo ZG9ja2VyIGNvbXBvc2UgdXA= | base64 -d | bash',
+      'docker${IFS}compose${IFS}up',
+      '$(printf docker) compose up',
+    ])
+    expectRefused('container', ['find . -exec docker compose up \\;'])
+    expectAllowed([
+      'find . -name "*.ts" -exec grep -l supabase {} \\;',
+      'node -c script.js',
+      'ruby -c script.rb',
+    ])
+  })
+
   it('does not run what a single-quoted string only mentions', () => {
     expectAllowed([
       "echo 'Run `docker compose up` to start' >> README.md",

@@ -3,6 +3,7 @@ import { codeSearchDisplayVariants } from '@codebuff/common/tools/params/tool/co
 import { readFilesDisplayVariants } from '@codebuff/common/tools/params/tool/read-files'
 import { runTerminalCommandNoAttributionDescription } from '@codebuff/common/tools/params/tool/run-terminal-command'
 import { AVAILABLE_SKILLS_PLACEHOLDER } from '@codebuff/common/tools/params/tool/skill'
+import { setOwnProperty } from '@codebuff/common/util/object'
 import { formatAvailableSkillsXml } from '@codebuff/common/util/skills'
 import { cloneDeepKeepingZod } from '../util/zod-safe-clone'
 import { serveInputSchema } from './serve-input-schema'
@@ -66,7 +67,7 @@ export async function getToolSet(params: {
   const availableSkillsXml = formatAvailableSkillsXml(skills)
   const toolSet: ToolSet = {}
   for (const toolName of toolNames) {
-    if (toolName in toolParams) {
+    if (Object.hasOwn(toolParams, toolName)) {
       const baseToolDef = toolParams[toolName as ToolName]
       const displayVariants = readStyleDisplayVariants[toolName as ToolName]
       const toolDef = displayVariants
@@ -119,15 +120,15 @@ export async function getToolSet(params: {
     // unconditional zod round-trip stripped loose schemas to an empty
     // object schema at the model.
     const safeSchema = serveInputSchema(clonedDef.inputSchema)
-    toolSet[toolName] = {
+    setOwnProperty(toolSet, toolName, {
       ...clonedDef,
       inputSchema: safeSchema,
-    } as (typeof toolSet)[string]
+    })
   }
 
   // Add agent tools (agents as direct tool calls)
   for (const [toolName, toolDefinition] of Object.entries(agentTools)) {
-    toolSet[toolName] = toolDefinition
+    setOwnProperty(toolSet, toolName, toolDefinition)
   }
 
   return toolSet
