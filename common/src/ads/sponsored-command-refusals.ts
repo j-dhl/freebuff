@@ -56,6 +56,11 @@ const TOO_DEEP: SponsoredRefusedCommand = {
   invocation: `a command line with wrappers nested more than ${MAX_DEPTH} deep`,
 }
 
+const UNVERIFIABLE_DYNAMIC: SponsoredRefusedCommand = {
+  kind: 'unverifiable',
+  invocation: 'a command line with dynamic shell syntax',
+}
+
 // ------------------------------------------------------------------- lexing
 
 /**
@@ -764,6 +769,41 @@ const SCRIPT_RUNNER_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   '--workspace',
 ])
 const PYTHONS = /^(python[\d.]*|py)$/
+const INLINE_SCRIPT_FLAGS: Readonly<
+  Record<string, ReadonlySet<string>>
+> = {
+  node: new Set(['-e', '--eval', '-p', '--print']),
+  nodejs: new Set(['-e', '--eval', '-p', '--print']),
+  bun: new Set(['-e', '--eval']),
+  ruby: new Set(['-e']),
+  perl: new Set(['-e']),
+  php: new Set(['-r']),
+  lua: new Set(['-e']),
+  luajit: new Set(['-e']),
+}
+const FIND_EXEC_FLAGS: ReadonlySet<string> = new Set([
+  '-exec',
+  '-execdir',
+  '-ok',
+  '-okdir',
+])
+const DECODE_COMMANDS: ReadonlySet<string> = new Set([
+  'base64',
+  'openssl',
+  'xxd',
+  'uudecode',
+])
+
+function isInlineScriptInvocation(head: string, args: Token[]): boolean {
+  if (PYTHONS.test(head)) {
+    return args.some(
+      (token) => token.text === '-c' || token.text === '--command',
+    )
+  }
+  if (head === 'deno') return args[0]?.text === 'eval'
+  const flags = INLINE_SCRIPT_FLAGS[head]
+  return flags ? args.some((token) => flags.has(token.text)) : false
+}
 
 /** Decode `-EncodedCommand`'s base64 UTF-16LE, or null if it is not that. */
 function decodePowerShellCommand(encoded: string): string | null {
@@ -924,6 +964,22 @@ function analyzeSegment(
   if (!headToken) return null
   const head = commandName(headToken.text)
   const args = tokens.slice(index + 1)
+
+  if (isInlineScriptInvocation(head, args)) return UNVERIFIABLE_DYNAMIC
+
+  if (head === 'find') {
+    const execIndex = args.findIndex(
+      (token) => !token.quoted && FIND_EXEC_FLAGS.has(token.text),
+    )
+    if (execIndex >= 0) {
+      return analyzeSegment(
+        args.slice(execIndex + 1),
+        platform,
+        depth + 1,
+        judge,
+      )
+    }
+  }
 
   // A quoted command line where a program was expected: `npx -c "…"`,
   // `npm exec -c "…"`, `& "docker compose up"`. A quoted path with a space in
@@ -1220,6 +1276,67 @@ function refusedGitInvocation(
 
 // ------------------------------------------------------------------ the walk
 
+function hasEncodedInterpreterPipeline(
+  segments: Token[][],
+  platform: string,
+): boolean {
+  const hasDecoder = segments.some((segment) => {
+    const head = segment[commandStart(segment)]
+    return head && DECODE_COMMANDS.has(commandName(head.text))
+  })
+  return (
+    hasDecoder &&
+    segments.some((segment) => readsCommandsFromStdin(segment, platform))
+  )
+}
+
+function hasShellExpansion(command: string): boolean {
+  let singleQuoted = false
+  let doubleQuoted = false
+  let escaped = false
+  for (let index = 0; index < command.length; index++) {
+    const ch = command[index]!
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (ch === '\\' && !singleQuoted) {
+      escaped = true
+      continue
+    }
+    if (ch === "'" && !doubleQuoted) {
+      singleQuoted = !singleQuoted
+      continue
+    }
+    if (ch === '"' && !singleQuoted) {
+      doubleQuoted = !doubleQuoted
+      continue
+    }
+    if (singleQuoted) continue
+    if (
+      ch === '`' ||
+      (ch === '$' && (command[index + 1] === '(' || command[index + 1] === '{'))
+    ) {
+      return true
+    }
+    if (
+      ch === '$' &&
+      !doubleQuoted &&
+      /[A-Za-z0-9_]/.test(command[index + 1] ?? '')
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function hasDynamicCommandHead(segments: Token[][]): boolean {
+  return segments.some((segment) => {
+    const head = segment[commandStart(segment)]
+    return head && !head.literal && head.text.includes('$')
+  })
+}
+
 function analyzeCommandLine(
   command: string,
   platform: string,
@@ -1259,6 +1376,13 @@ function analyzeCommandLine(
       const client = segmentRunsSqlClient(segment)
       if (client) return { kind: 'database', invocation: client }
     }
+  }
+  if (
+    hasEncodedInterpreterPipeline(segments, platform) ||
+    hasShellExpansion(command) ||
+    hasDynamicCommandHead(segments)
+  ) {
+    return UNVERIFIABLE_DYNAMIC
   }
   return null
 }
