@@ -97,6 +97,7 @@ export type CliEnv = BaseEnv & {
   CODEBUFF_LAUNCHER_VERSION?: string
   // Toggle for mirroring CLI logs to the server's /api/logs sink (Axiom).
   CODEBUFF_SHIP_LOGS?: string
+  CODEBUFF_DISABLE_TELEMETRY?: string
   // Set to 1/true to suppress the terminal-reset watchdog on machines where
   // the PowerShell process shape conflicts with endpoint-security policy.
   CODEBUFF_NO_TERMINAL_WATCHDOG?: string

@@ -1,4 +1,5 @@
 import { AnalyticsEvent } from '@codebuff/common/constants/analytics-events'
+import { isTelemetryDisabled } from '@codebuff/common/util/telemetry'
 
 import { getCliEnv } from './env'
 
@@ -61,6 +62,7 @@ export async function deliverWindowsTerminalFailure(
   properties: Record<string, unknown>,
   deps: WindowsTerminalHealthDeliveryDeps,
 ): Promise<void> {
+  if (isTelemetryDisabled(getCliEnv().CODEBUFF_DISABLE_TELEMETRY)) return
   let queuedByAnalytics = false
   if (deps.trackEvent) {
     try {
@@ -123,6 +125,7 @@ function deliverCliHealthEvent(
   event: CliHealthEvent,
   properties: Record<string, unknown>,
 ): void {
+  if (isTelemetryDisabled(getCliEnv().CODEBUFF_DISABLE_TELEMETRY)) return
   void Promise.all([
     import('./analytics').catch(() => null),
     import('./anonymous-id'),

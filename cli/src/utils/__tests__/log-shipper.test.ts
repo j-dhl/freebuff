@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, mock, test } from 'bun:test'
 
 import { ensureCliTestEnv } from '../../__tests__/test-utils'
 
@@ -50,6 +50,25 @@ describe('client log draining', () => {
     await drainPromise
 
     expect(batchSizes).toEqual([50, 50, 1])
+  })
+})
+
+describe('disabled client log shipping', () => {
+  test('does not send or drain pending records', async () => {
+    const pending: LogRecordInput[] = [{ level: 'info', message: 'queued' }]
+    const sendBatch = mock(async (_batch: LogRecordInput[]) => {})
+    const flusher = createClientLogFlusher({
+      enabled: () => false,
+      takeBatch: () => pending.splice(0, 50),
+      hasPending: () => pending.length > 0,
+      sendBatch,
+    })
+
+    await flusher.flush()
+    await flusher.drain()
+
+    expect(sendBatch).not.toHaveBeenCalled()
+    expect(pending).toHaveLength(1)
   })
 })
 

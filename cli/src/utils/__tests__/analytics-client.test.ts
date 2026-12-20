@@ -5,6 +5,8 @@ import {
   initAnalytics,
   trackEvent,
   identifyUser,
+  flushAnalytics,
+  logError,
   resetAnalyticsState,
   type AnalyticsDeps,
 } from '../analytics'
@@ -167,6 +169,36 @@ describe('analytics with PostHog alias', () => {
       expect((calls[2][0] as { distinctId: string }).distinctId).toBe(
         'user-direct',
       )
+    })
+  })
+
+  describe('telemetry opt-out', () => {
+    test('does not initialize, identify, capture, or flush when disabled', async () => {
+      const createClient = mock(() => createMockClient())
+      const enqueueClientLog = mock(() => {})
+      const generateAnonymousId = mock(() => TEST_ANONYMOUS_ID)
+      resetAnalyticsState({
+        ...createTestDeps(),
+        createClient,
+        enqueueClientLog,
+        generateAnonymousId,
+        disabled: true,
+      })
+
+      expect(() => initAnalytics()).not.toThrow()
+      expect(trackEvent(AnalyticsEvent.APP_LAUNCHED)).toBe(false)
+      identifyUser('user-123')
+      logError(new Error('test'))
+      await flushAnalytics()
+
+      expect(createClient).not.toHaveBeenCalled()
+      expect(generateAnonymousId).not.toHaveBeenCalled()
+      expect(captureMock).not.toHaveBeenCalled()
+      expect(identifyMock).not.toHaveBeenCalled()
+      expect(aliasMock).not.toHaveBeenCalled()
+      expect(flushMock).not.toHaveBeenCalled()
+      expect(captureExceptionMock).not.toHaveBeenCalled()
+      expect(enqueueClientLog).not.toHaveBeenCalled()
     })
   })
 

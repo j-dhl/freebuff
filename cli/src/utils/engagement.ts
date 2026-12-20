@@ -3,9 +3,11 @@ import {
   EngagementTracker,
   createEngagementSessionId,
 } from '@codebuff/common/util/engagement-tracker'
+import { isTelemetryDisabled } from '@codebuff/common/util/telemetry'
 
 import { subscribeToActivity } from './activity-tracker'
 import { trackEvent } from './analytics'
+import { getCliEnv } from './env'
 
 /**
  * CLI engaged-time heartbeat. Reuses the existing activity-tracker (keystrokes,
@@ -19,6 +21,10 @@ let tracker: EngagementTracker | undefined
 let unsubscribeActivity: (() => void) | undefined
 
 export function startEngagementTracking(): void {
+  if (isTelemetryDisabled(getCliEnv().CODEBUFF_DISABLE_TELEMETRY)) {
+    stopEngagementTracking()
+    return
+  }
   if (tracker) {
     return
   }
